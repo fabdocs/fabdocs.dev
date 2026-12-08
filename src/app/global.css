@@ -83,6 +83,30 @@ html > body[data-scroll-locked] {
     color-mix(in oklab, var(--color-fd-primary) 22%, transparent),
     transparent 70%
   );
+  /* Slow "breathing" — only opacity + transform, so it stays on the
+     compositor (no repaints). Anchored at the top edge so it swells
+     downward from under the navbar rather than drifting around. */
+  transform-origin: 50% 0;
+  animation: glow-breathe 9s ease-in-out infinite;
+  will-change: opacity, transform;
+}
+
+@keyframes glow-breathe {
+  0%,
+  100% {
+    opacity: 0.75;
+    transform: scale(1, 1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06, 1.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glow-teal {
+    animation: none;
+  }
 }
 
 /* Subtle, one-shot scroll reveal — see src/components/reveal.tsx */
