@@ -17,6 +17,7 @@ const ENTRIES: Entry[] = [
     date: '2026-12-08',
     items: [
       'New Troubleshooting section: a Fabric error reference with the exact error text, what it means, and the fix — HTTP 430 TooManyRequestsForCapacity, capacity throttling, ConcurrentAppendException, Delta schema mismatch, FileNotFoundException after VACUUM, and ReadAll permission errors.',
+      "Error reference: 5 Git integration and deployment pipeline errors — GitCredentialsNotConfigured, WorkspaceHeadMismatch (with a status → update → commit script), duplicate logical IDs, dependency errors, and 'can't assign the workspace'.",
     ],
   },
   {

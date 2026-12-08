@@ -1,0 +1,126 @@
+---
+title: "WorkspaceHeadMismatch and CommitFailedDueToIncomingChanges"
+description: "Fix Fabric Git API errors WorkspaceHeadMismatch, CommitFailedDueToIncomingChanges and NoChangesToCommit — the get-status, update, commit sequence that scripted Git sync needs."
+---
+
+## The error
+
+Commit To Git or Update From Git fails with one of:
+
+```text
+WorkspaceHeadMismatch
+CommitFailedDueToIncomingChanges
+NoChangesToCommit
+```
+
+## What it actually means
+
+Fabric tracks two commit hashes for a Git-connected workspace:
+
+- **`workspaceHead`**: the commit the workspace was last synced to.
+- **`remoteCommitHash`**: the latest commit on the connected branch.
+
+Each error means the script used an outdated or wrong picture of those two:
+
+| Error | Meaning |
+| --- | --- |
+| `WorkspaceHeadMismatch` | The `workspaceHead` you sent isn't the workspace's current one. You saved it from an earlier status call, or hard-coded it, and something synced since then |
+| `CommitFailedDueToIncomingChanges` | The branch has commits the workspace doesn't have yet. Like `git push` being rejected, you have to pull first |
+| `NoChangesToCommit` | There's nothing to commit, or none of the items you selected changed |
+
+Scripts usually hit these because of the order of calls: commit without
+checking status, or commit with a hash captured before an update.
+
+## Fix: always status → update → commit
+
+```text
+1. GET  .../git/status         → workspaceHead, remoteCommitHash, changes[]
+2. if workspaceHead != remoteCommitHash:
+       POST .../git/updateFromGit   (pull incoming commits first)
+       GET  .../git/status          (re-read: workspaceHead has moved)
+3. if any change has a workspaceChange:
+       POST .../git/commitToGit     (with the *fresh* workspaceHead)
+```
+
+Get Status, Update From Git and Commit To Git are **long-running
+operations**. They return `202 Accepted` with a `Location` header to poll.
+A minimal Python version:
+
+```python
+import time, requests
+
+API = "https://api.fabric.microsoft.com/v1"
+
+def lro(resp, headers):
+    """Follow a Fabric long-running operation to completion and return its result."""
+    if resp.status_code == 200:
+        return resp.json() if resp.content else None
+    resp.raise_for_status()
+    op_url = resp.headers["Location"]
+    while True:
+        time.sleep(int(resp.headers.get("Retry-After", 5)))
+        resp = requests.get(op_url, headers=headers)
+        resp.raise_for_status()
+        status = resp.json().get("status")
+        if status == "Succeeded":
+            r = requests.get(f"{op_url}/result", headers=headers)
+            return r.json() if r.ok and r.content else None
+        if status in ("Failed", "Cancelled"):
+            raise RuntimeError(resp.json())
+
+def sync_and_commit(token, ws, comment):
+    h = {"Authorization": f"Bearer {token}"}
+    git = f"{API}/workspaces/{ws}/git"
+
+    status = lro(requests.get(f"{git}/status", headers=h), h)
+
+    if status["workspaceHead"] != status["remoteCommitHash"]:
+        lro(requests.post(f"{git}/updateFromGit", headers=h, json={
+            "remoteCommitHash": status["remoteCommitHash"],
+            "workspaceHead": status["workspaceHead"],
+            "conflictResolution": {
+                "conflictResolutionType": "Workspace",
+                "conflictResolutionPolicy": "PreferRemote",  # Git wins
+            },
+            "options": {"allowOverrideItems": True},
+        }), h)
+        status = lro(requests.get(f"{git}/status", headers=h), h)  # fresh head
+
+    if not any(c.get("workspaceChange") for c in status["changes"]):
+        return  # avoids NoChangesToCommit
+
+    lro(requests.post(f"{git}/commitToGit", headers=h, json={
+        "mode": "All",
+        "workspaceHead": status["workspaceHead"],
+        "comment": comment[:300],  # API limit: 300 characters
+    }), h)
+```
+
+<Callout type="warn">
+**Choose `conflictResolutionPolicy` on purpose.** `PreferRemote` throws away
+workspace edits to conflicting items, and `PreferWorkspace` keeps them. Without
+a `conflictResolution`, an update with conflicts won't start at all. Without
+`allowOverrideItems: true`, an update with incoming items won't start either.
+For a CI job that syncs a **test or prod** workspace from Git, `PreferRemote`
+is right, because Git is the source of truth. For a **dev** workspace, stop
+and let a person resolve it.
+</Callout>
+
+## Other causes
+
+- **`WorkspacePreviousOperationInProgress`**: a previous update or commit is
+  still running. Two pipeline runs overlapped. Use a concurrency group in your
+  CI (in GitHub Actions: `concurrency: fabric-${{ inputs.workspace }}`) so
+  only one runs per workspace.
+- **Calling Get Status during an update.** Microsoft says not to. Wait for the
+  update operation to finish first, which the `lro()` helper above does.
+
+## Related
+
+- [Git integration](/docs/cicd/git-integration): the branching model these
+  calls automate.
+- [GitHub Actions for Fabric](/docs/cicd/github-actions)
+- [GitCredentialsNotConfigured](/docs/troubleshooting/git-credentials-not-configured)
+- [Fabric CI/CD in a day](/blog/fabric-cicd-in-a-day)
+- Microsoft Learn: [Commit To Git](https://learn.microsoft.com/rest/api/fabric/core/git/commit-to-git),
+  [Update From Git](https://learn.microsoft.com/rest/api/fabric/core/git/update-from-git).

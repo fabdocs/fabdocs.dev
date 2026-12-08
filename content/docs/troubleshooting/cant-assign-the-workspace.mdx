@@ -1,0 +1,60 @@
+---
+title: "Deployment pipeline: can't assign the workspace"
+description: "Fix the Fabric deployment pipeline error 'can't assign the workspace' — duplicate item names in the adjacent stage, and how pipelines pair items between stages."
+---
+
+## The error
+
+Assigning a workspace to a deployment pipeline stage fails with a message
+containing:
+
+```text
+can't assign the workspace
+```
+
+## What it actually means
+
+When you assign a workspace to a stage, the pipeline **pairs** each item with
+its counterpart in the neighbouring stage, by **item type + display name**.
+Those pairs decide what gets overwritten on later deployments.
+
+If the neighbouring stage has **two items of the same type with the same
+name**, pairing is ambiguous. The pipeline can't know which `Sales` report
+should receive deployments from dev, so it refuses the assignment.
+
+Duplicates usually come from:
+
+- An item created twice by hand (a re-import, or a "copy" saved with the same name).
+- An earlier deployment run alongside a manual upload to the target.
+
+## Fix it
+
+1. Open the workspace you're assigning **and** the adjacent stage's
+   workspace, and find items of the same type that share a name.
+2. **Rename the one that shouldn't be paired** (for example
+   `Sales (old)`), or delete it if it's leftover.
+3. Assign the workspace again.
+
+<Callout type="warn">
+Pairing happens **at assignment** and is then fixed. Renaming items
+afterwards doesn't re-pair them. If items paired wrongly (a deployment
+overwrites the wrong report), unassign the workspace from the stage, fix the
+names, and assign it again.
+</Callout>
+
+## Related errors from the same pipeline
+
+- **First deployment fails because the target has an item with the same name
+  and type that isn't paired.** Same fix: rename or remove the item in the
+  target.
+- **More than 300 items in one deployment.** That's the per-deployment
+  limit. Use selective deployment to split it into batches.
+- **"Lost connections after deployment."** Unassign the target stage's
+  workspace and assign it again to rebuild the connections.
+
+## Related
+
+- [Deployment pipelines](/docs/cicd/deployment-pipelines)
+- [Dependency errors](/docs/troubleshooting/git-dependency-errors)
+- [Deployment pipelines have no rollback](/blog/deployment-pipelines-no-rollback)
+- Microsoft Learn: [Troubleshoot CI/CD](https://learn.microsoft.com/fabric/cicd/troubleshoot-cicd).

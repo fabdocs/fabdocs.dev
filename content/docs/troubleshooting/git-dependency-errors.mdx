@@ -1,0 +1,89 @@
+---
+title: "Dependency errors in Git sync and deployment pipelines"
+description: "Fix 'Update doesn't complete because it would break dependency links', DependencyDeletionFailed, MissingDependency, and 'two way dependency between items' in Fabric Git integration and deployment pipelines."
+---
+
+## The error
+
+From Git integration (Source control panel or REST API):
+
+```text
+Update failure: Update doesn't complete because it would break dependency links
+DependencyDeletionFailed
+MissingDependency
+```
+
+From a deployment pipeline:
+
+```text
+One or more items failed to deploy because it will result in a two way
+dependency between items
+```
+
+## What it actually means
+
+Fabric items reference each other: a report is bound to a semantic model, a
+pipeline calls a notebook, a notebook has a default lakehouse. Git sync and
+deployments refuse any change that would leave those references broken.
+
+| Error | What the operation tried to do |
+| --- | --- |
+| "would break dependency links" / `DependencyDeletionFailed` | **Delete** an item (because it's gone from Git, or you're undoing or switching branch) that another item still depends on |
+| `MissingDependency` | **Create or update** an item whose dependency doesn't exist in Git or in the workspace |
+| "two way dependency between items" | **Deploy** items that depend on each other in a cycle, or an item that depends on itself |
+
+The deletion case is the common one. Someone deletes a semantic model in Git
+but leaves the report bound to it in the workspace, or the report is an
+**unsupported item** (not tracked in Git), so Git doesn't know about it, but
+it still blocks the delete.
+
+## Fix: "would break dependency links" / DependencyDeletionFailed
+
+<Steps>
+<Step>
+### Find what depends on it
+
+Open the workspace's **Lineage view** and select the item being deleted.
+Everything downstream of it is a blocker.
+</Step>
+<Step>
+### Delete or rebind the blockers
+
+Either delete the dependent items too (in Git, or in the workspace if they're
+untracked items), or rebind them to an item that's staying. For a report,
+that means **rebinding to a different semantic model**.
+</Step>
+<Step>
+### Update again
+
+Select **Update all** in the Source control panel, or re-run Update From Git.
+</Step>
+</Steps>
+
+## Fix: MissingDependency
+
+The incoming item refers to something that isn't there. Usually the
+dependency was never committed: a branch was created before the lakehouse
+existed, or a selective commit left the dependency behind. Commit the
+dependency to the branch (or create it in the workspace first), then update.
+
+## Fix: two-way dependency in a deployment pipeline
+
+Find the cycle: two items that each reference the other, or an item that
+references itself. Lineage view shows the edges. Break it by removing one
+reference, or by moving the shared logic into a third item both can depend
+on. Then deploy again.
+
+<Callout type="warn">
+Deployment pipelines **don't roll back** a partly finished deployment. Items
+deployed before the failure stay in the target stage. See
+[deployment pipelines have no rollback](/blog/deployment-pipelines-no-rollback).
+</Callout>
+
+## Related
+
+- [Duplicate logical IDs](/docs/troubleshooting/duplicate-logical-ids)
+- [Deployment pipelines](/docs/cicd/deployment-pipelines#item-bindings):
+  how bindings are remapped between stages.
+- [Git integration doesn't back up your data](/blog/git-integration-no-data-backup)
+- Microsoft Learn: [Troubleshoot CI/CD](https://learn.microsoft.com/fabric/cicd/troubleshoot-cicd).

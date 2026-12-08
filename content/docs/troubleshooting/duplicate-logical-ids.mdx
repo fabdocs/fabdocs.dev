@@ -1,0 +1,83 @@
+---
+title: "Fix duplicate logical IDs / DuplicateDisplayNameAndType"
+description: "Fix Fabric Git errors 'Fix duplicate logical IDs', DuplicateDisplayNameAndType and PotentialDuplicateDisplayNameAndType — usually caused by copy-pasting an item folder in the repo."
+---
+
+## The error
+
+In the workspace Source control panel:
+
+```text
+Update failure: Fix duplicate logical IDs
+```
+
+or from the Git REST APIs:
+
+```text
+DuplicateDisplayNameAndType
+PotentialDuplicateDisplayNameAndType
+```
+
+## What it actually means
+
+Every item folder in a Fabric Git repo has a `.platform` file (older repos
+use `item.config.json`) holding the item's **logical ID**. That GUID is how
+Fabric matches a folder in Git to an item in the workspace, so it must be
+unique across the repo.
+
+Almost always, someone **copied an item folder** in the repo (to make
+`Sales Report v2` from `Sales Report`, say) and kept the copied `.platform`
+file. Now two folders claim the same identity, and Fabric can't tell which
+item is which.
+
+The display-name errors are related. Fabric also requires each
+**display name + item type** pair to be unique:
+
+| Error | When |
+| --- | --- |
+| `DuplicateDisplayNameAndType` | A **commit** would create two items with the same name and type |
+| `PotentialDuplicateDisplayNameAndType` | An **update from Git** would create one |
+
+That happens when two branches each add an item with the same name and
+are then merged, or when an item is renamed in the workspace to a name that
+already exists in Git.
+
+## Fix: duplicate logical IDs
+
+If you can commit to the connected branch, the Source control panel offers
+**Fix with direct commit**, which generates a new logical ID for the copy.
+If the branch is protected, choose **Create branch and go to Git** and merge
+the fix through a PR.
+
+To fix it by hand in the repo:
+
+```bash
+# find logical IDs that appear in more than one .platform file
+grep -rho '"logicalId": *"[^"]*"' --include=.platform --include=item.config.json . \
+  | sort | uniq -d
+```
+
+Then, in the **copied** folder only, replace the `logicalId` in `.platform`
+with a fresh GUID (`python -c "import uuid; print(uuid.uuid4())"`), commit,
+and update the workspace from Git. Leave the original alone, because that's
+the ID the existing workspace item is bound to.
+
+## Fix: duplicate display names
+
+Rename one of the items so each name is unique **for its type**. You can
+have a Lakehouse and a Notebook both called `sales`, but not two Notebooks.
+Rename it in the workspace and commit, or change `displayName` in the copy's
+`.platform` in Git and update.
+
+<Callout type="info">
+**The right way to clone an item:** use *Save as* in the workspace (or create
+it fresh), then commit. Fabric creates the new item's `.platform` with a new
+logical ID. Copy-pasting folders in the repo is what causes this error.
+</Callout>
+
+## Related
+
+- [Git integration](/docs/cicd/git-integration#recovering-from-a-bad-state)
+- [Dependency errors](/docs/troubleshooting/git-dependency-errors), which often
+  show up next if the duplicate was referenced by other items.
+- Microsoft Learn: [Troubleshoot CI/CD](https://learn.microsoft.com/fabric/cicd/troubleshoot-cicd).

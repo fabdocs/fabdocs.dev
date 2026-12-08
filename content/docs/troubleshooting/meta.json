@@ -12,6 +12,12 @@
     "concurrent-append-exception",
     "delta-schema-mismatch",
     "file-not-found-after-vacuum",
+    "---Git & deployment---",
+    "git-credentials-not-configured",
+    "workspace-head-mismatch",
+    "duplicate-logical-ids",
+    "git-dependency-errors",
+    "cant-assign-the-workspace",
     "---Permissions---",
     "user-requires-readall-permission"
   ]
