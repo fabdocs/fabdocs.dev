@@ -1,0 +1,108 @@
+---
+title: "Delta schema mismatch on write"
+description: "Fix 'A schema mismatch detected when writing to the Delta table' in Fabric — when mergeSchema is the right answer, when overwriteSchema is, and when neither is."
+---
+
+## The error
+
+```text
+AnalysisException: [DELTA_METADATA_MISMATCH] A schema mismatch detected when
+writing to the Delta table (Table ID: ...).
+To enable schema migration using DataFrameWriter or DataStreamWriter, please set:
+'.option("mergeSchema", "true")'.
+For other operations, set the session configuration
+spark.databricks.delta.schema.autoMerge.enabled to "true".
+```
+
+Followed by a **Table schema** and **Data schema** dump. Read those before
+you do anything else.
+
+## What it actually means
+
+Delta **enforces the table's schema on every write**. Your DataFrame doesn't
+match the table, so Delta refused the write rather than quietly change the
+table under its readers. The error message suggests `mergeSchema`, but that
+is the right fix for only one of the possible causes.
+
+Compare the two schemas in the error and find which of these you have:
+
+| Difference | Typical cause | Right fix |
+| --- | --- | --- |
+| DataFrame has **extra** columns | The source added a field | `mergeSchema` |
+| DataFrame is **missing** columns | The source dropped a field, or a `select` left it out | Usually none needed. Missing columns are written as null. If it still fails, check for case or spelling differences |
+| Same name, **different type** | `int` → `long`, `string` → `date`, a CSV inferring types differently each run | Cast in the DataFrame, or do a deliberate type migration |
+| Same name, **different case or spelling** | `CustomerID` vs `customerId` | Rename in the DataFrame |
+| You meant to **replace** the table entirely | A full rebuild | `overwriteSchema` |
+
+## Fix: new columns (mergeSchema)
+
+```python
+(df.write
+    .option("mergeSchema", "true")
+    .mode("append")
+    .saveAsTable("sales.orders"))
+```
+
+For `MERGE INTO`, which doesn't accept writer options, turn on auto-merge
+for the session instead:
+
+```python
+spark.conf.set("spark.databricks.delta.schema.autoMerge.enabled", "true")
+```
+
+<Callout type="warn">
+`mergeSchema` only ever **adds** columns. It never drops or retypes one, and a
+column your source stops sending stays in the table and fills with nulls. See
+[mergeSchema never drops a column](/blog/mergeschema-never-drops-columns).
+Don't turn auto-merge on globally: a typo upstream would then quietly become a
+permanent new column.
+</Callout>
+
+## Fix: type changes (cast, don't merge)
+
+`mergeSchema` can't fix a type change. It fails with
+`[DELTA_FAILED_TO_MERGE_FIELDS] Failed to merge fields ...`. If the incoming
+type is just noise (CSV or JSON inference), cast it to the table's type:
+
+```python
+from pyspark.sql import functions as F
+
+target_schema = spark.table("sales.orders").schema
+df = df.select([
+    F.col(f.name).cast(f.dataType).alias(f.name)
+    for f in target_schema.fields
+    if f.name in df.columns
+])
+```
+
+Better still, stop inferring: pass an explicit schema to `spark.read`. If
+the type change is real (the column truly is a `long` now), treat it as a
+migration: rebuild the table with the new type in a reviewed migration
+notebook, not inside the nightly load.
+
+## Fix: replacing the table (overwriteSchema)
+
+```python
+(df.write
+    .option("overwriteSchema", "true")
+    .mode("overwrite")
+    .saveAsTable("sales.orders"))
+```
+
+This replaces the schema **and** all the data. Downstream consumers that
+expect the old columns break: SQL analytics endpoint views, Direct Lake
+semantic models, and other notebooks. Use it for deliberate rebuilds only.
+
+## Writing to a Warehouse instead of a Lakehouse?
+
+`mergeSchema` and `overwriteSchema` are Delta writer options and do nothing
+for the Fabric Warehouse connector. When writing to a Warehouse table, make
+the DataFrame match the table, or `ALTER` the table first.
+
+## Related
+
+- [Safe schema evolution](/docs/data-engineering/pyspark-patterns#safe-schema-evolution)
+- [ConcurrentAppendException](/docs/troubleshooting/concurrent-append-exception).
+  A schema change made in the middle of another write fails with
+  `MetadataChangedException`.
+- Microsoft Learn: [Delta Lake schema evolution](https://learn.microsoft.com/fabric/data-engineering/delta-lake-schema-evolution).

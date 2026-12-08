@@ -1,0 +1,18 @@
+{
+  "title": "Troubleshooting",
+  "description": "Fabric error messages: what they mean and how to fix them.",
+  "icon": "LifeBuoy",
+  "root": true,
+  "pages": [
+    "index",
+    "---Capacity---",
+    "too-many-requests-for-capacity",
+    "capacity-limit-exceeded",
+    "---Delta Lake---",
+    "concurrent-append-exception",
+    "delta-schema-mismatch",
+    "file-not-found-after-vacuum",
+    "---Permissions---",
+    "user-requires-readall-permission"
+  ]
+}

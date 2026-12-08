@@ -1,0 +1,88 @@
+---
+title: "Capacity has exceeded its limits (throttling)"
+description: "Fix 'Your organization's Fabric compute capacity has exceeded its limits. Try again later' and CapacityLimitExceeded — which throttling stage you're in and how to get out."
+---
+
+## The error
+
+```text
+Your organization's Fabric compute capacity has exceeded its limits. Try again later
+```
+
+The same condition shows up as:
+
+- Status code `CapacityLimitExceeded`
+- `Cannot load model due to reaching capacity limits` (Power BI / semantic models)
+- Warehouse and SQL endpoint queries failing with error **24801**
+- No error at all, just reports and notebooks that suddenly take 20 seconds
+  longer to start
+
+## What it actually means
+
+The capacity has used more CUs than it bought, and it has already spent
+the capacity it had in reserve. Fabric smooths usage over time and lets you
+borrow from the future. When the borrowing gets too large, it pushes back in
+stages:
+
+| Future capacity already used | Stage | What breaks |
+| --- | --- | --- |
+| ≤ 10 minutes | Overage protection | Nothing |
+| 10–60 minutes | **Interactive delay** | Interactive jobs (report clicks, ad-hoc queries) wait 20 s before starting |
+| 1–24 hours | **Interactive rejection** | Interactive jobs are rejected; background jobs (scheduled refreshes, pipelines) still run |
+| > 24 hours | **Background rejection** | Everything is rejected |
+
+Almost all Warehouse and SQL analytics endpoint operations count as
+*background*, so they keep working through interactive rejection and fail
+only at the last stage.
+
+**Background jobs keep running while you're in interactive rejection.** They
+keep adding to the debt, so recovery takes longer than people expect. The
+long version is in
+[What happens when a Fabric capacity throttles](/blog/capacity-throttling-explained).
+
+## Find out which stage you're in
+
+Open the **Microsoft Fabric Capacity Metrics** app → **Compute** page and check
+the throttling charts (**Interactive delay**, **Interactive rejection**,
+**Background rejection**). Anything above 100% means that stage is active.
+Then drill into the timepoint to see which items and operations used
+the CUs.
+
+## Fix it now
+
+Pick one. All three cost money:
+
+1. **Scale the SKU up temporarily** (for example F64 → F128). More capacity
+   per second pays the debt off faster. Scale back down once the charts drop
+   below 100%.
+2. **Pause and resume the capacity.** This clears the throttling at once, but
+   Fabric **bills you for all the accumulated future usage** when you pause.
+   You don't avoid the cost, you just pay it in one go.
+3. **Turn on capacity overage billing**, if your tenant has it. Work above
+   the limit is billed instead of throttled, at **3× the normal CU rate**.
+
+The free option is to stop adding new load (pause schedules, cancel runaway
+jobs in the Monitoring hub) and wait for smoothing to pay the debt off.
+
+## Stop it happening again
+
+- **Find the top consumers** in the Metrics app and fix them first. Often a
+  single notebook or refresh accounts for most of the overage. Common
+  fixes: [Delta maintenance](/docs/onelake/delta-optimization),
+  [the Native Execution Engine](/docs/data-engineering/native-execution-engine),
+  and [cutting CU cost](/blog/cutting-cu-cost).
+- **Move heavy batch work off-peak**, away from report users, so interactive
+  load and background load don't add up during the same hours.
+- **Separate capacities** for production reporting and data engineering, so
+  a runaway notebook can't lock out executives' reports.
+- **Surge protection** (admin setting) makes Fabric reject background work
+  sooner, protecting interactive users at the cost of delayed batch jobs.
+- **Size properly.** Model the workload in the
+  [CU cost calculator](/docs/tools/cu-cost-calculator) and compare SKUs in
+  the [capacity SKU reference](/docs/tools/capacity-sku-reference).
+
+## Related
+
+- [HTTP 430 TooManyRequestsForCapacity](/docs/troubleshooting/too-many-requests-for-capacity):
+  the Spark *vCore* limit, which is separate from CU throttling.
+- Microsoft Learn: [The Fabric throttling policy](https://learn.microsoft.com/fabric/enterprise/throttling).

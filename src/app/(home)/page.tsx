@@ -67,7 +67,7 @@ const sections = [
 ];
 
 const stats = [
-  { value: '34+', label: 'production guides' },
+  { value: '40+', label: 'production guides' },
   { value: '6', label: 'engineering domains' },
   { value: '5', label: 'starter kits, $49 each or with Pro' },
 ];

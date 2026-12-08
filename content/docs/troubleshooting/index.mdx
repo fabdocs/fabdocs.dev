@@ -1,0 +1,41 @@
+---
+title: Fabric error reference
+description: The Microsoft Fabric errors people actually hit, what each one really means, and the fix — capacity, Delta Lake, and permission errors.
+icon: LifeBuoy
+---
+
+Search for the text of your error. Each page starts with the exact message,
+explains what Fabric is actually telling you, and ends with a fix you can run.
+
+<Callout type="info">
+**Find your error fast:** press <kbd>Ctrl</kbd> + <kbd>K</kbd> and paste the
+error code or the first few words of the message (for example
+`TooManyRequestsForCapacity` or `ConcurrentAppendException`).
+</Callout>
+
+## Capacity
+
+| Error | Page |
+| --- | --- |
+| `[TooManyRequestsForCapacity] HTTP Response code 430: This Spark job can't be run because you have hit a Spark compute or API rate limit.` | [HTTP 430 TooManyRequestsForCapacity](/docs/troubleshooting/too-many-requests-for-capacity) |
+| `Your organization's Fabric compute capacity has exceeded its limits. Try again later` / `CapacityLimitExceeded` | [Capacity exceeded its limits (throttling)](/docs/troubleshooting/capacity-limit-exceeded) |
+
+## Delta Lake
+
+| Error | Page |
+| --- | --- |
+| `ConcurrentAppendException: Files were added to the root of the table by a concurrent update.` | [ConcurrentAppendException and other Delta conflicts](/docs/troubleshooting/concurrent-append-exception) |
+| `A schema mismatch detected when writing to the Delta table` | [Delta schema mismatch on write](/docs/troubleshooting/delta-schema-mismatch) |
+| `FileNotFoundException` … `It is possible the underlying files have been updated` | [FileNotFoundException after VACUUM](/docs/troubleshooting/file-not-found-after-vacuum) |
+
+## Permissions
+
+| Error | Page |
+| --- | --- |
+| `User is not authorized. User requires at least 'ReadAll' permission on the artifact` | [User requires ReadAll permission](/docs/troubleshooting/user-requires-readall-permission) |
+
+## Missing your error?
+
+Ask the assistant (the **Ask AI** button on every page), or use the feedback
+widget at the bottom of this page to tell us the exact message. The most
+requested errors get a page next.

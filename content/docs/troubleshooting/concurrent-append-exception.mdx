@@ -1,0 +1,123 @@
+---
+title: "ConcurrentAppendException and other Delta conflicts"
+description: "Fix Delta 'ConcurrentAppendException: Files were added to the root of the table by a concurrent update' in Fabric notebooks and pipelines — why it happens and the patterns that prevent it."
+---
+
+## The error
+
+```text
+delta.exceptions.ConcurrentAppendException: [DELTA_CONCURRENT_APPEND]
+ConcurrentAppendException: Files were added to the root of the table by a
+concurrent update. Please try the operation again.
+```
+
+The same family includes `ConcurrentDeleteReadException`,
+`ConcurrentDeleteDeleteException`, `MetadataChangedException`, and
+`ProtocolChangedException`. The fix is the same for all of them.
+
+## What it actually means
+
+Two writers touched the same Delta table at the same time, and one of them
+lost. Delta uses **optimistic concurrency**: each writer reads a snapshot,
+does its work, and checks at commit time whether anyone changed the files it
+read. If someone did, the commit fails rather than risk a wrong result.
+Fabric tables use **Serializable** isolation, the strictest level, so conflicts
+happen more often than many people expect.
+
+Which pairs of operations conflict:
+
+| Running at the same time | Conflict? |
+| --- | --- |
+| INSERT + INSERT (blind appends) | No |
+| INSERT + OPTIMIZE | No |
+| INSERT + MERGE / UPDATE / DELETE | **Yes**, if the MERGE read the partition being appended to |
+| MERGE / UPDATE / DELETE + the same | **Yes**, if they read or rewrote overlapping files |
+| OPTIMIZE + MERGE / UPDATE / DELETE | **Yes** (`ConcurrentDeleteReadException`) |
+| OPTIMIZE + OPTIMIZE | **Yes**, if they pick the same files |
+
+<Callout type="warn">
+"Files were added to the **root** of the table" means the table isn't
+partitioned. Every write counts as touching the whole table, so **any**
+concurrent MERGE conflicts with **any** concurrent append.
+</Callout>
+
+Typical ways it happens in Fabric:
+
+- A pipeline `ForEach` with parallelism on, where each iteration MERGEs a
+  different source into the **same** target table.
+- `runMultiple()` running notebooks in parallel that share a target.
+- A scheduled `OPTIMIZE` that overlaps the nightly load.
+- Two pipeline runs overlapping because the first one ran long.
+
+## Fix it
+
+### 1. Retry the losers
+
+Many conflicts are just bad timing. A short retry with backoff fixes most of
+them:
+
+```python
+import time
+from delta.exceptions import (
+    ConcurrentAppendException,
+    ConcurrentDeleteReadException,
+)
+
+def with_retry(fn, max_retries: int = 3):
+    for attempt in range(max_retries + 1):
+        try:
+            return fn()
+        except (ConcurrentAppendException, ConcurrentDeleteReadException):
+            if attempt == max_retries:
+                raise
+            time.sleep(2 ** attempt)  # 1s, 2s, 4s
+
+with_retry(lambda: run_merge(source_df))
+```
+
+Retrying is only safe if the operation is idempotent: a keyed `MERGE` is,
+a blind `append` is not. See
+[idempotent upserts](/docs/data-engineering/pyspark-patterns#idempotent-upsert).
+
+### 2. Give each writer its own partition
+
+If parallel writers each own a slice of the data (per region, per source
+system, per business unit), partition by that column **and put it in the
+MERGE condition**:
+
+```python
+(target.alias("t")
+    .merge(
+        source.alias("s"),
+        "t.order_id = s.order_id AND t.business_unit = 'EMEA'",  # partition filter
+    )
+    .whenMatchedUpdateAll()
+    .whenNotMatchedInsertAll()
+    .execute())
+```
+
+Delta only checks for conflicts in the files the operation *read*. With the
+partition literal in the condition, it reads one partition, and writers in
+other partitions stop conflicting. Having the column in the source data is
+**not enough**. It has to appear in the condition itself.
+
+### 3. Land first, merge once
+
+The most robust pattern: parallel loaders do **append-only** writes into a
+staging table (appends never conflict with each other), then one MERGE job
+moves staging into the target. One writer per target, so nothing to conflict
+with.
+
+### 4. Keep maintenance out of the load window
+
+Schedule `OPTIMIZE` and `VACUUM` for when nothing writes, or turn on auto
+compaction so compaction happens as part of each write instead of as a separate
+job. See [Delta optimization](/docs/onelake/delta-optimization#a-maintenance-schedule-that-fits-a-capacity).
+
+## Related
+
+- [Production PySpark patterns](/docs/data-engineering/pyspark-patterns)
+- [Partitioning and the small-file trap](/blog/delta-partitioning-small-files-trap).
+  Partitioning to isolate writers is the right call only if the partitions
+  stay reasonably large.
+- Microsoft Learn: [Delta Lake concurrency control](https://learn.microsoft.com/fabric/data-engineering/delta-lake-concurrency-control).

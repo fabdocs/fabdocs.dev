@@ -1,0 +1,75 @@
+---
+title: "FileNotFoundException after VACUUM or OPTIMIZE"
+description: "Fix Spark 'FileNotFoundException … It is possible the underlying files have been updated' on Fabric Delta tables — stale caches, aggressive VACUUM, and overwritten tables."
+---
+
+## The error
+
+```text
+java.io.FileNotFoundException: ... part-00000-....snappy.parquet
+It is possible the underlying files have been updated. You can explicitly
+invalidate the cache in Spark by running 'REFRESH TABLE tableName' command in
+SQL or by recreating the Dataset/DataFrame involved.
+```
+
+Newer runtimes may wrap it in an error class such as
+`FAILED_READ_FILE.FILE_NOT_EXIST`, but the cause is the same.
+
+## What it actually means
+
+Spark planned the read against one version of the table's file list, and by
+the time it tried to open a file, the file was gone. A Delta table is a log
+pointing at Parquet files. When the log moves on, old files become
+*tombstoned*, and `VACUUM` eventually deletes them. Anything still holding the
+old file list then breaks.
+
+Three ways to get there, in order of how often they happen:
+
+1. **A long-lived DataFrame or cache.** You read or `cache()`d the table
+   earlier in the session, another job rewrote it (`OPTIMIZE`, `MERGE`,
+   `overwrite`), and VACUUM cleaned up the files your DataFrame still points at.
+2. **VACUUM with short retention.** `RETAIN 1 HOURS` (after turning off the
+   retention check) deletes files that a job started two hours ago is still
+   reading. That job fails partway through.
+3. **Something deleted files outside Delta.** Someone deleted Parquet files
+   directly in OneLake, or through a shortcut, or an external engine with
+   different retention settings vacuumed a shared table.
+
+## Fix it now
+
+Re-read the table. Don't reuse the DataFrame that failed:
+
+```python
+spark.sql("REFRESH TABLE sales.orders")
+df = spark.read.table("sales.orders")   # fresh snapshot
+```
+
+If you `cache()`d it, uncache first (`spark.catalog.uncacheTable("sales.orders")`
+or `df.unpersist()`). In an interactive notebook, restarting the session also
+clears everything.
+
+## Stop it happening again
+
+- **Keep retention above your longest reader.** The default is 7 days (168 h).
+  Never set it below the longest job or query that might run against the table.
+  [VACUUM & retention](/docs/onelake/vacuum-and-retention) has a per-table-type
+  guide.
+- **Turn the retention check back on** if someone turned it off
+  (`spark.databricks.delta.retentionDurationCheck.enabled`). It exists
+  to prevent exactly this error.
+- **Run VACUUM in a quiet window**, the same off-peak slot as `OPTIMIZE`, not
+  while loads and reports are running.
+- **Don't keep DataFrames across long notebook runs.** Read the table again
+  after any step that writes to it.
+- **Preview before you delete.** Use `VACUUM ... DRY RUN`. Note that the
+  Python `DeltaTable.vacuum()` method
+  [has no dry run and deletes immediately](/blog/vacuum-dry-run-trap).
+- **Never delete Parquet files by hand.** To remove data, use `DELETE` or
+  `VACUUM`, not the file browser.
+
+## Related
+
+- [VACUUM & retention](/docs/onelake/vacuum-and-retention)
+- [Delta optimization](/docs/onelake/delta-optimization)
+- [ConcurrentAppendException](/docs/troubleshooting/concurrent-append-exception):
+  what happens when the conflict is caught at commit time instead.

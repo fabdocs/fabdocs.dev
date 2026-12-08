@@ -14,6 +14,12 @@ interface Entry {
 
 const ENTRIES: Entry[] = [
   {
+    date: '2026-12-08',
+    items: [
+      'New Troubleshooting section: a Fabric error reference with the exact error text, what it means, and the fix — HTTP 430 TooManyRequestsForCapacity, capacity throttling, ConcurrentAppendException, Delta schema mismatch, FileNotFoundException after VACUUM, and ReadAll permission errors.',
+    ],
+  },
+  {
     date: '2026-10-23',
     items: [
       'Packs can now be bought individually for $49 each, one-time, with no subscription — Pro ($5/mo) still includes all 5 plus the higher Ask AI limit.',

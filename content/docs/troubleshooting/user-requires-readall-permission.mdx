@@ -1,0 +1,90 @@
+---
+title: "User requires at least 'ReadAll' permission"
+description: "Fix the Fabric error 'User is not authorized. User requires at least ReadAll permission on the artifact' and 403 Forbidden on Lakehouse tables from Spark, shortcuts, and service principals."
+---
+
+## The error
+
+```text
+User is not authorized. User requires at least 'ReadAll' permission on the artifact
+```
+
+Related messages with the same root cause:
+
+- `403 Forbidden` / `Access token validation failed`
+- `Unauthorized To Access Table Files`
+- `User is Not Authorized to Access the Files in Storage Path for the Delta Table`
+
+## What it actually means
+
+You can **see** the Lakehouse but can't **read its files through Spark**.
+Fabric separates these permissions:
+
+| Permission | Shown in the UI as | Lets you |
+| --- | --- | --- |
+| Read | (item shared with no extra boxes ticked) | See the item exists, connect to it |
+| ReadData | "Read all data using SQL" | Query tables through the SQL analytics endpoint |
+| **ReadAll** | "Read all data using Apache Spark" | Read the OneLake files directly: Spark, notebooks, shortcuts, OneLake APIs |
+
+Notebooks read files directly, so they need **ReadAll**. That's why the same
+person can query the table through the SQL endpoint but gets this error in
+a notebook.
+
+The most common ways to hit it:
+
+- The Lakehouse was **shared** with the person or group, but only with
+  "Read all data using SQL" ticked.
+- A **shortcut** points at a Lakehouse in another workspace where the person
+  (or the shortcut's identity) has no ReadAll.
+- A **service principal** or **workspace identity** running a pipeline or a
+  CI/CD job was added to the target workspace with too low a role, or not
+  added at all.
+- **OneLake security** roles are on for the Lakehouse, and the user isn't in a
+  role that covers that table or folder.
+
+## Fix it
+
+<Steps>
+<Step>
+### Give the reader ReadAll (or a workspace role)
+
+Either add them to the **workspace** as Contributor, Member, or Admin (all
+workspace roles from Contributor up can read everything), **or**, for
+read-only consumers, open the Lakehouse → **Share** / **Manage permissions**
+and tick **Read all data using Apache Spark**.
+</Step>
+<Step>
+### For a shortcut, fix the permission at the source
+
+A shortcut doesn't copy permissions. The reader needs access to the **target**
+item the shortcut points at. See [shortcuts](/docs/onelake/shortcuts).
+</Step>
+<Step>
+### For a service principal, check both switches
+
+The tenant setting that allows service principals to use Fabric APIs has to
+be on, **and** the SPN has to be a member of the workspace (Contributor or
+higher to write). See [the SPN can't do everything](/blog/spn-cannot-do-everything)
+and [workspace identity vs. service principal](/blog/workspace-identity-vs-service-principal).
+</Step>
+<Step>
+### Refresh the token
+
+Permission changes don't reach a token that was already issued. Sign out and
+back in, or restart the notebook session so it gets a new token.
+</Step>
+</Steps>
+
+<Callout type="info">
+**If OneLake security is on,** workspace Viewers and item-level sharing are
+governed by OneLake security *roles*, not just the ReadAll checkbox. Add the
+user to a role that covers the table. See
+[OneLake security](/docs/governance/onelake-security).
+</Callout>
+
+## Related
+
+- [OneLake security](/docs/governance/onelake-security)
+- [Workspace identity](/docs/governance/workspace-identity)
+- [OneLake security leak vectors](/blog/onelake-security-leak-vectors)
+- Microsoft Learn: [Troubleshoot permission and capacity errors](https://learn.microsoft.com/fabric/data-engineering/troubleshoot-permissions-capacity).

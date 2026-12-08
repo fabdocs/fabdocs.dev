@@ -1,0 +1,94 @@
+---
+title: "HTTP 430 TooManyRequestsForCapacity"
+description: "Fix the Fabric Spark error 'HTTP Response code 430: This Spark job can't be run because you have hit a Spark compute or API rate limit' — causes, checks, and fixes."
+---
+
+## The error
+
+```text
+[TooManyRequestsForCapacity] HTTP Response code 430: This Spark job can't be run
+because you have hit a Spark compute or API rate limit. To run this Spark job,
+cancel an active Spark job through the Monitoring hub, or choose a larger
+capacity SKU or try again later.
+```
+
+It also shows up shortened as `HTTP 430 Too many requests for capacity`,
+`Spark job can't be run because you exceeded a spark compute limit`, or a
+notebook session that fails to start with status code 430.
+
+## What it actually means
+
+Your capacity has run out of **Spark vCores**. This is not CU throttling, and
+not a bug in your code. Every F SKU gives Spark a fixed vCore pool (1 CU = 2
+Spark vCores, and jobs can burst up to 3× that), and every running session
+holds vCores until it ends.
+When a new job asks for more vCores than are free, Fabric rejects it with 430.
+
+Two details catch people out:
+
+- **Interactive notebooks are never queued.** Jobs from pipelines, the
+  scheduler, and Spark job definitions wait in a FIFO queue for up to
+  24 hours. A notebook you run by hand, or one started through the notebook
+  public API, fails right away instead.
+- **Idle sessions still hold their vCores.** A notebook tab left open with a
+  live session keeps its cores until the session times out. Three people each
+  with an idle session can block a small SKU completely.
+
+On small SKUs this happens fast. An F2 has only 4 base Spark vCores, so a
+single default session can take most of the burst allowance. See the
+[capacity SKU reference](/docs/tools/capacity-sku-reference) for per-SKU numbers.
+
+## Fix it now
+
+<Steps>
+<Step>
+### Find what's holding the vCores
+
+Open the **Monitoring hub**, filter to **In progress**, and look for Spark
+sessions and notebook runs you don't need. Stop them. Stale interactive
+sessions are the most common culprit.
+</Step>
+<Step>
+### Retry
+
+Freed vCores are available at once. If the job came from a pipeline or
+schedule, it's already queued and will start on its own.
+</Step>
+<Step>
+### Still stuck? Look for orphaned sessions
+
+If the Monitoring hub shows nothing running but jobs still fail with 430,
+Microsoft's documented last resort is to restart the capacity (admin portal →
+Capacities → your capacity), wait about 10 minutes, and retry. Restarting
+interrupts **everything** on the capacity, so don't do it in business hours.
+</Step>
+</Steps>
+
+## Stop it happening again
+
+- **Share sessions instead of starting many.** Turn on high-concurrency mode
+  for notebooks in pipelines, or drive related notebooks from one parent with
+  `notebookutils.notebook.runMultiple()`, so they all run in one session. See
+  the [notebookutils reference](/docs/data-engineering/notebookutils-reference).
+- **Right-size the pool.** A custom pool with smaller nodes or a lower max
+  node count lets more sessions fit side by side. Use the
+  [Spark pool sizer](/docs/tools/spark-pool-sizer) to work it out.
+- **Shorten the session timeout** in workspace Spark settings, so forgotten
+  interactive sessions give their cores back sooner.
+- **Stagger schedules.** Ten pipelines all starting at 02:00 will hit the
+  queue limit (it scales with the SKU, from 4 on F2 up). Spread them across
+  the hour.
+- **Autoscale Billing for Spark.** This moves Spark off your capacity's CUs
+  onto pay-as-you-go billing with a CU ceiling you choose. Spark jobs then stop
+  competing with everything else on the capacity. Price it with the
+  [CU cost calculator](/docs/tools/cu-cost-calculator) before you turn it on.
+- **Scale up** only when the steps above don't help. A bigger SKU doubles the
+  vCores, and it also doubles the bill.
+
+## Related
+
+- [What happens when a Fabric capacity throttles](/blog/capacity-throttling-explained)
+  covers CU throttling, which is a different limit from 430.
+- [Capacity exceeded its limits](/docs/troubleshooting/capacity-limit-exceeded):
+  the error you get when the capacity's CUs (not its vCores) run out.
+- Microsoft Learn: [Concurrency limits and queueing in Apache Spark for Fabric](https://learn.microsoft.com/fabric/data-engineering/spark-job-concurrency-and-queueing).
